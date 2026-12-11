@@ -1,4 +1,4 @@
-import { buildWorkbook, validateWorkbook, formatDateTime, XLSX_MIME } from './lib/xlsx.js';
+import { buildWorkbook, readWorkbook, formatDateTime, XLSX_MIME } from './lib/xlsx.js';
 
 // ---------------------------------------------------------------------------
 // 状態
@@ -6,8 +6,10 @@ import { buildWorkbook, validateWorkbook, formatDateTime, XLSX_MIME } from './li
 const $ = (id) => document.getElementById(id);
 const SETTING_KEYS = [
   'captureMode', 'timerOn', 'navOn', 'clickOn', 'intervalSec', 'eventDelayMs',
-  'warnSec', 'format', 'quality', 'imageWidth', 'autosaveEvery', 'maxShots', 'overlay', 'beep',
+  'warnSec', 'format', 'quality', 'imageWidth', 'autosaveEvery', 'maxShots', 'overlay', 'beep', 'stripQuery',
 ];
+const ALL_SITES = { origins: ['<all_urls>'] };
+const CLICK_SCRIPT_ID = 'ss2xl-click';
 const XLSX_TYPES = [{
   description: 'Excel ブック',
   accept: {
@@ -15,6 +17,7 @@ const XLSX_TYPES = [{
     'application/vnd.ms-excel.sheet.macroEnabled.12': ['.xlsm'],
   },
 }];
+const XLSX_NEW_TYPES = [{ description: 'Excel ブック', accept: { [XLSX_MIME]: ['.xlsx'] } }];
 
 const state = {
   running: false,
@@ -27,9 +30,10 @@ const state = {
   shots: [],          // {no,time,url,bytes,ext,width,height}
   savedCount: 0,
   saving: false,
-  pendingSave: false,
+  pendingSave: null,  // 保存中に頼まれた次の保存 {interactive}
   sessionSheet: '',
-  baseBytes: null,    // セッション開始時点の既存ブック内容（null = 新規）
+  baseEntries: null,  // セッション開始時点の既存ブックの中身（readWorkbook の結果。null = 新規）
+  fileStamp: null,    // 最後に読み書きした時点のファイルの {lastModified, size}（他所での変更検知用）
   fileHandle: null,
   fileMode: 'existing', // 'existing' = 既存ブックにシート追加 / 'new' = 新規作成（上書き）
   stream: null,       // 画面全体モードの画面共有ストリーム
@@ -38,6 +42,9 @@ const state = {
   settings: {},
   audio: null,
   thumbUrl: null,
+  sessionId: 0,       // 撮影セッションの番号（開始・保存先の切り替えで変わる。古い保存の結果を新しいセッションに反映しないため）
+  savePromise: null,  // 実行中の保存（完了を待つため）
+  capturePromise: null, // 実行中の撮影（停止時に待つため）
 };
 
 const worker = new Worker('timer-worker.js');
@@ -68,6 +75,7 @@ function readSettings() {
     maxShots: num('maxShots', 1, 5000, 300),
     overlay: $('overlay').checked,
     beep: $('beep').checked,
+    stripQuery: $('stripQuery').checked,
   };
   chrome.storage.local.set({ settings: state.settings });
   showModeHint();
@@ -100,7 +108,7 @@ function setCaptureMode(mode) {
 for (const k of SETTING_KEYS) $(k).addEventListener('change', () => {
   const before = { ...state.settings };
   readSettings();
-  if (!state.running) return;
+  if (!state.running && !state.starting) return;
   if (before.captureMode !== state.settings.captureMode) {
     // 撮影範囲は開始時に決まる（画面共有の選択が必要なため）
     setCaptureMode(before.captureMode);
@@ -190,16 +198,19 @@ async function confirmFileSwitch(handle) {
 
 /** 撮影済みの枚数・サムネイルを 0 に戻す（保存先の切り替え時） */
 function resetShots() {
+  state.sessionId += 1;
   state.shots = [];
   state.savedCount = 0;
   state.sessionSheet = '';
-  state.baseBytes = null;
+  state.baseEntries = null;
+  state.fileStamp = null;
   $('shotCount').textContent = '0';
   $('thumbFigure').hidden = true;
   $('thumb').removeAttribute('src');
   $('thumb').alt = '';
   $('thumbCaption').textContent = '';
   if (state.thumbUrl) { URL.revokeObjectURL(state.thumbUrl); state.thumbUrl = null; }
+  updateButtons();
 }
 
 async function setFile(handle, mode) {
@@ -214,8 +225,7 @@ async function setFile(handle, mode) {
   updateButtons();
 }
 
-async function ensurePermission(interactive) {
-  const h = state.fileHandle;
+async function ensurePermission(interactive, h = state.fileHandle) {
   if (!h) return true;
   const opts = { mode: 'readwrite' };
   if ((await h.queryPermission(opts)) === 'granted') return true;
@@ -227,10 +237,11 @@ $('btnPickExisting').addEventListener('click', async () => {
   try {
     const [handle] = await window.showOpenFilePicker({ types: XLSX_TYPES, multiple: false });
     if (!(await confirmFileSwitch(handle))) { log('保存先の切り替えを取りやめました。', 'info'); return; }
-    await setFile(handle, 'existing');
-    if (!(await ensurePermission(true))) { log('書き込み許可が得られませんでした。', 'err'); return; }
+    if (!(await ensurePermission(true, handle))) { log('書き込み許可が得られませんでした。', 'err'); return; }
+    // 読めるブックだと確かめてから保存先にする（不正なファイルが保存先として残らないように）
     const f = await handle.getFile();
-    if (f.size > 0) await validateWorkbook(await f.arrayBuffer());
+    if (f.size > 0) await readWorkbook(await f.arrayBuffer());
+    await setFile(handle, 'existing');
     log(`貼り付け先: ${handle.name}`, 'info');
   } catch (e) {
     if (e.name !== 'AbortError') log(`ファイルを選択できません: ${e.message}`, 'err');
@@ -239,10 +250,11 @@ $('btnPickExisting').addEventListener('click', async () => {
 
 $('btnPickNew').addEventListener('click', async () => {
   try {
-    const handle = await window.showSaveFilePicker({ types: XLSX_TYPES, suggestedName: `evidence_${stamp()}.xlsx` });
+    // 新規ブックはマクロなしの中身なので .xlsx に限る（.xlsm だと Excel が「拡張子が正しくない」で開けない）
+    const handle = await window.showSaveFilePicker({ types: XLSX_NEW_TYPES, suggestedName: `evidence_${stamp()}.xlsx` });
     if (!(await confirmFileSwitch(handle))) { log('保存先の切り替えを取りやめました。', 'info'); return; }
+    if (!(await ensurePermission(true, handle))) { log('書き込み許可が得られませんでした。', 'err'); return; }
     await setFile(handle, 'new');
-    if (!(await ensurePermission(true))) { log('書き込み許可が得られませんでした。', 'err'); return; }
     log(`新規作成: ${handle.name}（最初の保存時に作成されます）`, 'info');
   } catch (e) {
     if (e.name !== 'AbortError') log(`ファイルを作成できません: ${e.message}`, 'err');
@@ -280,22 +292,27 @@ async function startScreenShare() {
       },
     },
   });
-  const track = stream.getVideoTracks()[0];
-  track.addEventListener('ended', () => {
-    if (!state.running) return;
-    log('画面共有が終了したため、撮影を停止します。', 'err');
-    stop();
-  });
-  // 背面でもフレームが更新され続けるよう、DOM 上に置いて再生しておく
-  const video = document.createElement('video');
-  video.muted = true;
-  video.playsInline = true;
-  video.srcObject = stream;
-  video.style.cssText = 'position:fixed;left:0;bottom:0;width:2px;height:2px;opacity:0;pointer-events:none';
-  document.body.appendChild(video);
-  await video.play();
+  // 途中で失敗しても stopScreenShare() で必ず止められるよう、先に state に入れる
   state.stream = stream;
-  state.video = video;
+  try {
+    stream.getVideoTracks()[0].addEventListener('ended', () => {
+      if (!state.running) return;
+      log('画面共有が終了したため、撮影を停止します。', 'err');
+      stop();
+    });
+    // 背面でもフレームが更新され続けるよう、DOM 上に置いて再生しておく
+    const video = document.createElement('video');
+    video.muted = true;
+    video.playsInline = true;
+    video.srcObject = stream;
+    video.style.cssText = 'position:fixed;left:0;bottom:0;width:2px;height:2px;opacity:0;pointer-events:none';
+    document.body.appendChild(video);
+    state.video = video;
+    await video.play();
+  } catch (e) {
+    stopScreenShare();
+    throw e;
+  }
 }
 
 function stopScreenShare() {
@@ -363,6 +380,7 @@ $('btnDownload').addEventListener('click', downloadCopy);
 async function start({ viaShortcut = false } = {}) {
   if (state.running || state.starting) return;
   state.starting = true;
+  updateButtons(); // 開始処理中は撮影範囲・保存先を変えられないようにする
   try {
     await startInner(viaShortcut);
   } finally {
@@ -373,21 +391,12 @@ async function start({ viaShortcut = false } = {}) {
 
 async function startInner(viaShortcut) {
   readSettings();
-  if (state.shots.length > state.savedCount) {
-    if (viaShortcut) await focusControlWindow();
-    if (!confirm('保存していない撮影があります。破棄して新しく開始しますか？')) {
-      if (viaShortcut) await releaseSiteAccess();
-      return;
-    }
-  }
 
-  // 音の準備（ボタン操作中でないと一時停止状態で作られるので、その場合は再開を試みる）
-  if (!state.audio) state.audio = new AudioContext();
-  state.audio.resume?.().catch(() => {});
-
-  // 撮影中だけ「すべてのサイト」へのアクセス権限を借りる（停止時に返す）
+  // 撮影中だけ「すべてのサイト」へのアクセス権限を借りる（停止時に返す）。
+  // ボタンからの開始では、許可ダイアログはボタン操作の直後にしか出せないので、他の処理より先に求める
+  // （すでに許可済みならダイアログは出ずに true が返る）。ショートカットでは background.js が取得済み。
   try {
-    const ok = viaShortcut ? await chrome.permissions.contains(ALL_SITES) : await acquireSiteAccess();
+    const ok = viaShortcut ? await chrome.permissions.contains(ALL_SITES) : await chrome.permissions.request(ALL_SITES);
     if (!ok) {
       if (viaShortcut) await requireManualStart('サイトへのアクセス許可');
       else log('サイトへのアクセスが許可されなかったため開始できません（撮影中だけ使い、停止時に自動で返します）。', 'err');
@@ -398,8 +407,21 @@ async function startInner(viaShortcut) {
     return;
   }
 
+  // 前回の保存が終わってから、未保存の撮影があるか判断する
+  await state.savePromise;
+  if (state.shots.length > state.savedCount) {
+    if (viaShortcut) await focusControlWindow();
+    if (!confirm('保存していない撮影があります。破棄して新しく開始しますか？')) {
+      await releaseSiteAccess();
+      return;
+    }
+  }
+
+  // 音の準備（ボタン操作中でないと一時停止状態で作られるので、その場合は再開を試みる）
+  if (!state.audio) state.audio = new AudioContext();
+  state.audio.resume?.().catch(() => {});
+
   try {
-    state.baseBytes = null;
     if (state.fileHandle) {
       if (!(await ensurePermission(!viaShortcut))) {
         await releaseSiteAccess();
@@ -431,13 +453,14 @@ async function startInner(viaShortcut) {
     if (prev?.id != null) chrome.windows.update(prev.id, { focused: true }).catch(() => {});
   }
 
+  // 元ブックはここで一度だけ展開し、このセッションの保存では使い回す
+  let baseEntries = null;
+  let fileStamp = null;
   try {
-    if (state.fileHandle && state.fileMode === 'existing') {
-      const f = await state.fileHandle.getFile();
-      if (f.size > 0) {
-        state.baseBytes = await f.arrayBuffer();
-        await validateWorkbook(state.baseBytes);
-      }
+    if (state.fileHandle) {
+      const f = await state.fileHandle.getFile().catch(() => null); // 新規作成でまだ無い場合は null
+      if (f) fileStamp = stampOf(f);
+      if (f && f.size > 0 && state.fileMode === 'existing') baseEntries = await readWorkbook(await f.arrayBuffer());
     }
   } catch (e) {
     stopScreenShare();
@@ -446,6 +469,9 @@ async function startInner(viaShortcut) {
     return;
   }
 
+  state.sessionId += 1;
+  state.baseEntries = baseEntries;
+  state.fileStamp = fileStamp;
   state.shots = [];
   state.savedCount = 0;
   state.sessionSheet = `SS_${stamp()}`;
@@ -495,6 +521,8 @@ async function stop() {
   state.pendingEvent = null;
   worker.postMessage('stop');
   updateClickArmed();
+  // 撮影の途中なら、その1枚が撮り終わるのを待ってから片付ける（停止時の保存に含めるため）
+  await state.capturePromise;
   stopScreenShare();
   await removeOverlay();
   await releaseSiteAccess();
@@ -606,39 +634,45 @@ chrome.tabs.onActivated.addListener(async ({ tabId }) => {
   } catch { /* タブが閉じられた */ }
 });
 
-chrome.runtime.onMessage.addListener((msg, sender) => {
-  if (msg?.type !== 'ss2xl-click' || !armed('clickOn')) return;
-  isInFocusedBrowserWindow(sender.tab).then((ok) => {
-    if (ok) scheduleEvent('クリック');
-  });
+/**
+ * 拡張機能内のメッセージ。
+ * - ss2xl-click: click-hook.js（ページ内）からの「クリックがあった」合図
+ * - ss2xl-status / ss2xl-toggle / ss2xl-shortcut: background.js から中継されるショートカット
+ * 返事が要るものは同期的に sendResponse する（false を返してチャネルを閉じる）。
+ */
+chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  // 自分の拡張機能以外からは受け付けない（externally_connectable は未設定だが念のため）
+  if (sender.id !== chrome.runtime.id) return false;
+  switch (msg?.type) {
+    case 'ss2xl-click':
+      // クリックの合図はページ内（コンテンツスクリプト）からだけ
+      if (sender.tab && armed('clickOn')) isInFocusedBrowserWindow(sender.tab).then((ok) => { if (ok) scheduleEvent('クリック'); });
+      return false;
+    case 'ss2xl-status':
+      sendResponse({ running: state.running, starting: state.starting });
+      return false;
+    case 'ss2xl-toggle':
+      // ページ（コンテンツスクリプト）からの開始・停止は受け付けない
+      if (sender.tab) return false;
+      sendResponse({ ok: true });
+      if (msg.action === 'stop') stop();
+      else handleToggleShortcut(msg.access);
+      return false;
+    case 'ss2xl-shortcut':
+      if (sender.tab) return false;
+      sendResponse({ ok: true });
+      onShotShortcut();
+      return false;
+    default:
+      return false;
+  }
 });
 
-// キーボードショートカット（background.js から中継される）
-chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
-  if (msg?.type !== 'ss2xl-shortcut') return;
-  sendResponse({ ok: true });
-  if (!state.running) {
-    log('ショートカットでの撮影は、「開始」を押した後に使えます。', 'info');
-    return;
-  }
-  if (state.paused) {
-    log('一時停止中のため、ショートカットでは撮影しませんでした。', 'info');
-    return;
-  }
-  capture('ショートカット');
-});
-
-// 開始／停止のショートカット（background.js がサイトの権限を先に取得してから中継する）
-chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
-  if (msg?.type === 'ss2xl-status') {
-    sendResponse({ running: state.running, starting: state.starting });
-    return;
-  }
-  if (msg?.type !== 'ss2xl-toggle') return;
-  sendResponse({ ok: true });
-  if (msg.action === 'stop') { if (state.running) stop(); return; }
-  handleToggleShortcut(msg.access);
-});
+function onShotShortcut() {
+  if (!state.running) log('ショートカットでの撮影は、「開始」を押した後に使えます。', 'info');
+  else if (state.paused) log('一時停止中のため、ショートカットでは撮影しませんでした。', 'info');
+  else capture('ショートカット');
+}
 
 /** @param {'granted'|'denied'|'error'} access background.js でのサイト権限の取得結果 */
 async function handleToggleShortcut(access) {
@@ -729,14 +763,6 @@ async function startClickHook() {
 // ---------------------------------------------------------------------------
 // サイトへのアクセス権限（撮影中だけ持つ）
 // ---------------------------------------------------------------------------
-const ALL_SITES = { origins: ['<all_urls>'] };
-const CLICK_SCRIPT_ID = 'ss2xl-click';
-
-/** 「すべてのサイト」の権限を求める。ボタン操作の中で呼ぶこと（ブラウザの許可ダイアログが出る） */
-async function acquireSiteAccess() {
-  if (await chrome.permissions.contains(ALL_SITES)) return true;
-  return chrome.permissions.request(ALL_SITES);
-}
 
 /** クリック検知を止め、登録したスクリプトを外し、権限を返す */
 async function releaseSiteAccess() {
@@ -764,9 +790,30 @@ async function getTargetTab() {
   return { win, tab };
 }
 
-async function capture(trigger) {
-  if (state.capturing || !state.running) return;
+/**
+ * Excel に記録する URL。「URL の『?』以降を記録しない」がオンなら、クエリと # 以降を除く。
+ * （例: https://example.com/login?code=abc#x → https://example.com/login）
+ * ユーザー名・パスワード付きの URL（https://user:pass@host/）は、設定にかかわらず認証情報を除く。
+ */
+function recordedUrl(url) {
+  if (!url) return '';
+  // URL を組み立て直すと日本語のドメインやパスが xn-- や %E3… に変わるので、文字列のまま切り取る
+  let s = url.replace(/^([a-z][a-z0-9+.-]*:\/\/)[^/?#@]*@/i, '$1'); // 「ユーザー名:パスワード@」を除く
+  if (state.settings.stripQuery) s = s.split(/[?#]/)[0];
+  return s;
+}
+
+/** 1枚撮影する。撮影中は重ねて撮らない。停止処理が完了を待てるよう Promise を state に持つ */
+function capture(trigger) {
+  if (state.capturing || !state.running) return state.capturePromise;
   state.capturing = true;
+  updateButtons();
+  state.capturePromise = captureInner(trigger);
+  return state.capturePromise;
+}
+
+async function captureInner(trigger) {
+  const sid = state.sessionId;
   try {
     const screen = state.settings.captureMode === 'screen';
     let target = null;
@@ -779,12 +826,13 @@ async function capture(trigger) {
     const shot = {
       no: state.shots.length + 1,
       time: new Date(),
-      url: target?.tab.url || '',
+      url: recordedUrl(target?.tab.url),
       bytes: new Uint8Array(await img.blob.arrayBuffer()),
       ext: state.settings.format,
       width: img.width,
       height: img.height,
     };
+    if (sid !== state.sessionId) return; // 撮影中に別のセッションへ切り替わった
     state.shots.push(shot);
 
     // どの撮影でも、定期撮影の次回予定を引き直す（直後の重複撮影を防ぐ）
@@ -811,11 +859,12 @@ async function capture(trigger) {
     log(`${shot.no} 枚目を撮影（${trigger}）${shot.url ? ' ' + shot.url : ''}`);
 
     const { autosaveEvery, maxShots } = state.settings;
-    if (state.shots.length >= maxShots) {
+    if (state.running && state.shots.length >= maxShots) {
       log(`最大撮影枚数（${maxShots} 枚）に達したため停止します。`, 'info');
-      state.capturing = false;
-      await stop();
-    } else if (autosaveEvery > 0 && state.shots.length % autosaveEvery === 0) {
+      // stop() はこの撮影の完了を待つので、ここでは待たずに、撮影を終えてから実行する
+      setTimeout(stop, 0);
+    } else if (state.fileHandle && autosaveEvery > 0 && state.shots.length % autosaveEvery === 0) {
+      // 自動保存はファイルに上書きする場合だけ（未選択＝ダウンロード方式で毎回ダウンロードされるのを防ぐ）
       save({ interactive: false });
     }
   } catch (e) {
@@ -914,22 +963,73 @@ function renderOverlay(mode, sec) {
 // ---------------------------------------------------------------------------
 // 保存
 // ---------------------------------------------------------------------------
-async function save({ interactive }) {
+/** ファイルの更新日時とサイズ（他所で書き換えられたかの判定に使う） */
+function stampOf(file) {
+  return { lastModified: file.lastModified, size: file.size };
+}
+
+/** 開始時点の元ブックに、撮影一覧シートを追加したブックを作る */
+function buildSessionWorkbook({ baseEntries, sessionSheet, shots }) {
+  return buildWorkbook(baseEntries, sessionSheet, shots, { imageWidthPx: state.settings.imageWidth });
+}
+
+/** 今のセッションの保存に必要な値を、その時点で固定する（保存中に変わっても混ざらないように） */
+function sessionSnapshot() {
+  return {
+    sid: state.sessionId,
+    handle: state.fileHandle,
+    baseEntries: state.baseEntries,
+    sessionSheet: state.sessionSheet,
+    shots: state.shots.slice(),
+  };
+}
+
+/**
+ * 撮影開始後に、保存先のファイルが別の場所（Excel など）で書き換えられていないか。
+ * 書き換えられていたら、上書きするとその変更が消える。
+ */
+async function changedElsewhere(handle) {
+  if (!state.fileStamp) return false;
+  const f = await handle.getFile().catch(() => null);
+  if (!f) return false;
+  return f.lastModified !== state.fileStamp.lastModified || f.size !== state.fileStamp.size;
+}
+
+/**
+ * 保存する。保存中に呼ばれた場合は、終わってからもう一度保存する（許可を求めるかどうかは引き継ぐ）。
+ * @returns {Promise<void>} 予約した保存まで含めて完了したら解決する
+ */
+function save({ interactive }) {
+  if (state.saving) {
+    state.pendingSave = { interactive: !!(state.pendingSave?.interactive || interactive) };
+    return state.savePromise;
+  }
+  state.savePromise = runSave({ interactive });
+  return state.savePromise;
+}
+
+async function runSave({ interactive }) {
   if (!state.shots.length) { log('保存する撮影がありません。', 'info'); return; }
-  if (state.saving) { state.pendingSave = true; return; }
   state.saving = true;
   updateButtons();
-  const count = state.shots.length;
+  const snap = sessionSnapshot();
+  const count = snap.shots.length;
   try {
-    const { blob, sheetName } = await buildWorkbook(state.baseBytes, state.sessionSheet, state.shots, { imageWidthPx: state.settings.imageWidth });
-    if (!state.fileHandle) {
-      downloadBlob(blob, `evidence_${state.sessionSheet.slice(3)}.xlsx`);
+    const { blob, sheetName } = await buildSessionWorkbook(snap);
+    if (!snap.handle) {
+      downloadBlob(blob, `evidence_${snap.sessionSheet.slice(3)}.xlsx`);
       log(`${count} 枚を .xlsx としてダウンロードしました。`, 'info');
     } else {
-      if (!(await ensurePermission(interactive))) {
+      if (!(await ensurePermission(interactive, snap.handle))) {
         throw new Error('ファイルへの書き込み許可がありません。「Excelへ保存」を押して許可してください。');
       }
-      const w = await state.fileHandle.createWritable();
+      if (await changedElsewhere(snap.handle)) {
+        const msg = `${snap.handle.name} は撮影開始後に別の場所で変更されています。上書きすると、その変更は消えます。`;
+        if (!interactive || !confirm(`${msg}\n上書きしますか？（「キャンセル」なら保存しません。「ダウンロード」で別ファイルとして保存できます）`)) {
+          throw new Error(`${msg}上書きせずに保存を中止しました（撮影データは保持しています）。「ダウンロード」で別ファイルとして保存するか、「Excelへ保存」で上書きしてください。`);
+        }
+      }
+      const w = await snap.handle.createWritable();
       try {
         await w.write(blob);
         await w.close();
@@ -937,16 +1037,21 @@ async function save({ interactive }) {
         await w.abort().catch(() => {});
         throw e;
       }
-      log(`${state.fileHandle.name} のシート「${sheetName}」に ${count} 枚を保存しました。`, 'info');
-      if (state.fileMode === 'new') {
-        // 次回の開始からは、このファイルにシートを追加していく
-        state.fileMode = 'existing';
-        await idbSet('file', { handle: state.fileHandle, mode: 'existing' });
-        // このセッション中は新規扱い（baseBytes = null）のまま上書きを続ける
-        showFile();
+      const written = stampOf(await snap.handle.getFile());
+      log(`${snap.handle.name} のシート「${sheetName}」に ${count} 枚を保存しました。`, 'info');
+      if (snap.sid === state.sessionId) {
+        state.fileStamp = written;
+        if (state.fileMode === 'new') {
+          // 次回の開始からは、このファイルにシートを追加していく
+          // （このセッション中は新規扱い＝baseEntries が null のまま上書きを続ける）
+          state.fileMode = 'existing';
+          await idbSet('file', { handle: snap.handle, mode: 'existing' });
+          showFile();
+        }
       }
     }
-    state.savedCount = count;
+    // 保存中に別のセッションに切り替わっていたら、新しいセッションの記録は変えない
+    if (snap.sid === state.sessionId) state.savedCount = count;
   } catch (e) {
     const locked = ['NoModificationAllowedError', 'InvalidStateError', 'InvalidModificationError'].includes(e?.name);
     log(locked
@@ -954,22 +1059,27 @@ async function save({ interactive }) {
       : `保存に失敗しました: ${e?.message || e}`, 'err');
   } finally {
     state.saving = false;
+    const next = state.pendingSave;
+    state.pendingSave = null;
     updateButtons();
-    if (state.pendingSave) { state.pendingSave = false; save({ interactive: false }); }
+    if (next && state.shots.length > state.savedCount) await runSave(next);
   }
 }
 
 async function downloadCopy() {
   if (!state.shots.length) return;
   try {
-    const { blob } = await buildWorkbook(state.baseBytes, state.sessionSheet, state.shots, { imageWidthPx: state.settings.imageWidth });
-    const base = state.fileHandle ? state.fileHandle.name.replace(/\.xls[xm]$/i, '') : 'evidence';
-    downloadBlob(blob, `${base}_${state.sessionSheet.slice(3)}.xlsx`);
+    const snap = sessionSnapshot();
+    const { blob } = await buildSessionWorkbook(snap);
+    // 元のファイルの拡張子（.xlsx / .xlsm）を引き継ぐ。中身と合わないと Excel で開けない
+    const name = snap.handle?.name || 'evidence.xlsx';
+    const ext = name.match(/\.xls[xm]$/i)?.[0] ?? '.xlsx';
+    const base = name.replace(/\.xls[xm]$/i, '');
+    downloadBlob(blob, `${base}_${snap.sessionSheet.slice(3)}${ext}`);
   } catch (e) {
     log(`ダウンロードに失敗しました: ${e?.message || e}`, 'err');
   }
 }
-
 function downloadBlob(blob, name) {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
@@ -1000,8 +1110,11 @@ function setCardClass(cls) {
   if (cls) card.classList.add(cls);
 }
 
+let progressCache = -1;
 function setProgress(pct) {
   const v = Math.round(pct);
+  if (v === progressCache) return; // 200ms ごとに呼ばれるので、変化したときだけ DOM を触る
+  progressCache = v;
   $('progressBar').style.width = `${v}%`;
   $('progress').setAttribute('aria-valuenow', String(v));
 }
@@ -1009,7 +1122,9 @@ function setProgress(pct) {
 function updateButtons() {
   const { running, paused, saving, shots } = state;
   const focused = document.activeElement;
-  $('btnStart').disabled = running || state.starting;
+  // 開始処理中・保存中は、開始し直したり保存先を変えたりできないようにする（記録の食い違いを防ぐ）
+  const locked = running || state.starting;
+  $('btnStart').disabled = locked || saving;
   $('btnPause').disabled = !running;
   $('btnPauseLabel').textContent = paused ? '再開' : '一時停止';
   $('btnPauseIcon').setAttribute('href', paused ? '#i-play' : '#i-pause');
@@ -1018,9 +1133,9 @@ function updateButtons() {
   $('btnSave').disabled = saving || !shots.length;
   $('btnDownload').disabled = saving || !shots.length;
   const fsa = 'showOpenFilePicker' in window;
-  $('btnPickExisting').disabled = running || !fsa;
-  $('btnPickNew').disabled = running || !fsa;
-  $('captureMode').disabled = running;
+  $('btnPickExisting').disabled = locked || saving || !fsa;
+  $('btnPickNew').disabled = locked || saving || !fsa;
+  $('captureMode').disabled = locked;
   const badge = $('stateBadge');
   badge.className = `state-chip ${running ? (paused ? 'paused' : 'running') : 'idle'}`;
   badge.textContent = running ? (paused ? '一時停止中' : '撮影中') : (saving ? '保存中…' : '停止中');

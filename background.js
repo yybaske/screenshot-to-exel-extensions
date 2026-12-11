@@ -38,11 +38,15 @@ function toggleRecording() {
   } catch {
     accessPromise = Promise.resolve('error');
   }
-  // 許可ダイアログが応答しないまま残っても、処理が止まらないようにする
-  const access = () => Promise.race([
-    accessPromise,
-    new Promise((resolve) => setTimeout(() => resolve('error'), ACCESS_TIMEOUT_MS)),
-  ]);
+  // 許可ダイアログが応答しないまま残っても、処理が止まらないようにする。
+  // 打ち切った後で「許可」されたときは、その権限を使う人がいないので返す。
+  const access = () => new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      resolve('error');
+      accessPromise.then((r) => { if (r === 'granted') releaseSiteAccessIfIdle(); });
+    }, ACCESS_TIMEOUT_MS);
+    accessPromise.then((r) => { clearTimeout(timer); resolve(r); });
+  });
 
   (async () => {
     // 1) 操作ウィンドウが開いているか・撮影中かを確認
@@ -61,13 +65,28 @@ function toggleRecording() {
 
     // 3) 開始: 許可の結果を待ってから操作ウィンドウに依頼する
     const result = await access();
-    if (status) {
-      await chrome.runtime.sendMessage({ type: 'ss2xl-toggle', action: 'start', access: result }).catch(() => {});
-    } else {
-      await chrome.storage.session.set({ pendingShortcutStart: { at: Date.now(), access: result } });
-      await openControlWindow();
+    let delivered = false;
+    try {
+      if (status) {
+        await chrome.runtime.sendMessage({ type: 'ss2xl-toggle', action: 'start', access: result });
+      } else {
+        await chrome.storage.session.set({ pendingShortcutStart: { at: Date.now(), access: result } });
+        await openControlWindow();
+      }
+      delivered = true;
+    } catch {
+      // 待っている間に操作ウィンドウが閉じられた／開けなかった
     }
+    // 開始の依頼を届けられなかったのに権限だけ残らないようにする
+    if (!delivered && result === 'granted') await releaseSiteAccessIfIdle();
   })();
+}
+
+/** 撮影していなければ（操作ウィンドウが無い・停止中なら）権限を返す */
+async function releaseSiteAccessIfIdle() {
+  const status = await chrome.runtime.sendMessage({ type: 'ss2xl-status' }).catch(() => null);
+  if (status?.running || status?.starting) return;
+  await releaseSiteAccess();
 }
 
 async function openControlWindow() {
