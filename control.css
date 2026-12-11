@@ -1,0 +1,308 @@
+/*
+ * Material Design 3（m3.material.io）のカラーロール・タイポグラフィ・形状・状態レイヤーに沿ったスタイル。
+ * 外部ライブラリ・Web フォントは読み込まない（拡張機能から外部通信をしないため）。
+ * アクセシビリティ: 文字のコントラスト 4.5:1 以上 / 操作部品 3:1 以上、フォーカスリング常時表示、
+ * タップ領域 40px 以上、ダークモード・強制カラー（ハイコントラスト）・動きの抑制に対応。
+ */
+
+/* ---------- カラーロール（ライト） ---------- */
+:root {
+  color-scheme: light dark;
+  --md-primary: #0b57d0;
+  --md-on-primary: #ffffff;
+  --md-primary-container: #d3e3fd;
+  --md-on-primary-container: #041e49;
+  --md-secondary-container: #c2e7ff;
+  --md-on-secondary-container: #001d35;
+  --md-error: #b3261e;
+  --md-on-error: #ffffff;
+  --md-error-container: #f9dedc;
+  --md-on-error-container: #410e0b;
+  --md-success: #146c2e;
+  --md-success-container: #c4eed0;
+  --md-on-success-container: #072711;
+  --md-warning-container: #ffdf99;
+  --md-on-warning-container: #251a00;
+  --md-surface: #f8fafd;
+  --md-surface-container-low: #ffffff;
+  --md-surface-container: #f0f4f9;
+  --md-surface-container-high: #e9eef6;
+  --md-on-surface: #1f1f1f;
+  --md-on-surface-variant: #444746;
+  --md-outline: #747775;
+  --md-outline-variant: #c4c7c5;
+  --md-focus: #0b57d0;
+
+  --md-shape-xs: 4px;
+  --md-shape-s: 8px;
+  --md-shape-m: 12px;
+  --md-shape-l: 16px;
+  --md-shape-full: 999px;
+  --md-motion: 200ms cubic-bezier(.2, 0, 0, 1);
+
+  --font: "Yu Gothic UI", "Meiryo UI", "Segoe UI", "Hiragino Sans", system-ui, sans-serif;
+}
+
+/* ---------- カラーロール（ダーク） ---------- */
+@media (prefers-color-scheme: dark) {
+  :root {
+    --md-primary: #a8c7fa;
+    --md-on-primary: #062e6f;
+    --md-primary-container: #0842a0;
+    --md-on-primary-container: #d3e3fd;
+    --md-secondary-container: #004a77;
+    --md-on-secondary-container: #c2e7ff;
+    --md-error: #f2b8b5;
+    --md-on-error: #601410;
+    --md-error-container: #8c1d18;
+    --md-on-error-container: #f9dedc;
+    --md-success: #6dd58c;
+    --md-success-container: #0f5223;
+    --md-on-success-container: #c4eed0;
+    --md-warning-container: #5c4300;
+    --md-on-warning-container: #ffdf99;
+    --md-surface: #131314;
+    --md-surface-container-low: #1b1b1c;
+    --md-surface-container: #1e1f20;
+    --md-surface-container-high: #282a2c;
+    --md-on-surface: #e3e3e3;
+    --md-on-surface-variant: #c4c7c5;
+    --md-outline: #8e918f;
+    --md-outline-variant: #444746;
+    --md-focus: #a8c7fa;
+  }
+}
+
+/* ---------- ベース ---------- */
+*, *::before, *::after { box-sizing: border-box; }
+html { font-size: 100%; }
+body {
+  margin: 0;
+  font: 400 0.9375rem/1.6 var(--font);
+  color: var(--md-on-surface);
+  background: var(--md-surface);
+  -webkit-font-smoothing: antialiased;
+}
+main { padding: 0 16px 24px; display: grid; gap: 12px; }
+h1, h2, h3, p, figure, dl, dd { margin: 0; }
+[hidden] { display: none !important; }
+
+/* タイポグラフィ（MD3 type scale） */
+.display { font-size: 3.5rem; line-height: 1.1; font-weight: 500; font-variant-numeric: tabular-nums; letter-spacing: -0.02em; }
+.title-large { font-size: 1.25rem; line-height: 1.4; font-weight: 500; }
+.title-medium { font-size: 1rem; line-height: 1.5; font-weight: 600; }
+.body-large { font-size: 0.9375rem; line-height: 1.5; }
+.body-small { font-size: 0.8125rem; line-height: 1.5; }
+.label-large { font-size: 0.875rem; line-height: 1.45; font-weight: 600; }
+.supporting { color: var(--md-on-surface-variant); }
+
+.visually-hidden {
+  position: absolute !important; width: 1px; height: 1px; margin: -1px; padding: 0;
+  overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0;
+}
+
+/* フォーカスリング（キーボード操作時は常に見えるように） */
+:focus-visible { outline: 3px solid var(--md-focus); outline-offset: 2px; border-radius: var(--md-shape-xs); }
+
+.icon { width: 18px; height: 18px; fill: currentColor; flex: none; }
+.icon-sprite { position: absolute; width: 0; height: 0; overflow: hidden; }
+
+/* ---------- トップバー ---------- */
+.top-bar {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 16px; position: sticky; top: 0; z-index: 2; background: var(--md-surface);
+}
+.state-chip {
+  display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 4px 14px;
+  border-radius: var(--md-shape-s); font-size: 0.875rem; font-weight: 600;
+  border: 1px solid var(--md-outline); color: var(--md-on-surface-variant);
+}
+.state-chip::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+.state-chip.running { background: var(--md-success-container); color: var(--md-on-success-container); border-color: transparent; }
+.state-chip.paused { background: var(--md-warning-container); color: var(--md-on-warning-container); border-color: transparent; }
+
+/* ---------- カード ---------- */
+.card {
+  background: var(--md-surface-container-low);
+  border: 1px solid var(--md-outline-variant);
+  border-radius: var(--md-shape-m);
+  padding: 16px;
+  display: grid; gap: 12px;
+}
+
+/* 撮影状況カード */
+.status-card { text-align: center; transition: background-color var(--md-motion), border-color var(--md-motion); }
+.status-label { color: var(--md-on-surface-variant); min-height: 1.45em; }
+.status-card.warn { background: var(--md-error-container); border-color: var(--md-error); }
+.status-card.warn .status-label, .status-card.warn .display { color: var(--md-on-error-container); }
+.status-card.flash { background: var(--md-success-container); border-color: var(--md-success); }
+.status-card.flash .status-label, .status-card.flash .display { color: var(--md-on-success-container); }
+
+.progress { height: 6px; border-radius: var(--md-shape-full); background: var(--md-surface-container-high); overflow: hidden; }
+.progress-bar { height: 100%; width: 0; border-radius: inherit; background: var(--md-primary); transition: width 200ms linear; }
+.status-card.warn .progress-bar { background: var(--md-error); }
+
+.meta { display: flex; justify-content: space-between; gap: 8px; text-align: left; }
+.meta div { display: flex; flex-direction: column; }
+.meta div:last-child { text-align: right; }
+.meta dt { font-size: 0.8125rem; color: var(--md-on-surface-variant); }
+.meta dd { font-size: 1rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+.status-card.warn .meta dt, .status-card.warn .meta dd,
+.status-card.flash .meta dt, .status-card.flash .meta dd,
+.status-card.warn .supporting, .status-card.flash .supporting { color: inherit; }
+
+/* ---------- ボタン（MD3: filled / tonal / outlined / text） ---------- */
+.actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.button-row { display: flex; flex-wrap: wrap; gap: 8px; }
+.btn {
+  position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  min-height: 40px; padding: 8px 20px 8px 16px; border-radius: var(--md-shape-full);
+  font: 600 0.875rem/1.3 var(--font); letter-spacing: 0.01em;
+  border: 1px solid transparent; cursor: pointer; overflow: hidden; isolation: isolate;
+  transition: box-shadow var(--md-motion);
+}
+/* 状態レイヤー（hover 8% / focus・pressed 12%） */
+.btn::before { content: ""; position: absolute; inset: 0; background: currentColor; opacity: 0; transition: opacity var(--md-motion); z-index: -1; }
+.btn:hover:not(:disabled)::before { opacity: .08; }
+.btn:focus-visible::before, .btn:active:not(:disabled)::before { opacity: .12; }
+.btn:focus-visible { border-radius: var(--md-shape-full); }
+
+.btn.filled { background: var(--md-primary); color: var(--md-on-primary); }
+.btn.filled:hover:not(:disabled) { box-shadow: 0 1px 3px rgba(0,0,0,.3); }
+.btn.tonal { background: var(--md-secondary-container); color: var(--md-on-secondary-container); }
+.btn.outlined { background: transparent; color: var(--md-primary); border-color: var(--md-outline); }
+.btn.outlined.danger { color: var(--md-error); border-color: var(--md-error); }
+.btn.text { background: transparent; color: var(--md-primary); padding-inline: 12px; }
+
+/* 無効状態（MD3: 文字 38% / 背景 12%）。色だけでなく cursor でも示す */
+.btn:is(.filled, .tonal, .outlined, .text):disabled { cursor: not-allowed; color: color-mix(in srgb, var(--md-on-surface) 38%, transparent); box-shadow: none; }
+.btn:is(.filled, .tonal):disabled { background: color-mix(in srgb, var(--md-on-surface) 12%, transparent); }
+.btn.outlined:disabled { border-color: color-mix(in srgb, var(--md-on-surface) 12%, transparent); }
+
+/* ---------- ショートカット表示 ---------- */
+.shortcut-row {
+  display: flex; align-items: center; gap: 8px; padding: 4px 4px 4px 12px;
+  border-radius: var(--md-shape-m); background: var(--md-surface-container);
+  color: var(--md-on-surface);
+}
+.shortcut-row .icon { width: 20px; height: 20px; color: var(--md-on-surface-variant); }
+.shortcut-list { flex: 1; display: grid; gap: 4px; }
+.shortcut-list div { display: flex; align-items: center; gap: 8px; }
+.shortcut-list dt { min-width: 8.5em; }
+kbd {
+  display: inline-block; padding: 1px 8px; border-radius: var(--md-shape-xs);
+  font: 600 0.8125rem/1.5 Consolas, "Cascadia Mono", monospace;
+  color: var(--md-on-surface); background: var(--md-surface-container-low);
+  border: 1px solid var(--md-outline); border-bottom-width: 2px;
+}
+kbd.unset { font-family: var(--font); color: var(--md-error); border-color: var(--md-error); }
+.btn.compact { min-height: 40px; padding: 6px 12px; }
+
+/* ---------- ファイル名 ---------- */
+.file-name { display: flex; align-items: flex-start; gap: 8px; font-weight: 600; word-break: break-all; }
+.file-name .icon { width: 20px; height: 20px; margin-top: 2px; color: var(--md-on-surface-variant); }
+
+/* ---------- セグメントボタン（撮影範囲） ---------- */
+fieldset { margin: 0; padding: 0; border: 0; min-width: 0; }
+legend { padding: 0; margin-bottom: 8px; }
+.segmented { display: grid; grid-template-columns: 1fr 1fr; border: 1px solid var(--md-outline); border-radius: var(--md-shape-full); overflow: hidden; }
+.segment { position: relative; display: block; cursor: pointer; }
+.segment + .segment { border-left: 1px solid var(--md-outline); }
+.segment input { position: absolute; opacity: 0; inset: 0; margin: 0; cursor: pointer; }
+.segment-body {
+  display: flex; align-items: center; justify-content: center; gap: 6px; min-height: 44px; padding: 8px 12px;
+  font-weight: 600; font-size: 0.875rem; color: var(--md-on-surface);
+}
+.segment-body .check { display: none; }
+.segment input:checked + .segment-body { background: var(--md-secondary-container); color: var(--md-on-secondary-container); }
+.segment input:checked + .segment-body .check { display: block; }
+.segment:hover .segment-body { background: color-mix(in srgb, var(--md-on-surface) 8%, transparent); }
+.segment input:checked:hover + .segment-body { background: color-mix(in srgb, var(--md-on-secondary-container) 8%, var(--md-secondary-container)); }
+.segment input:focus-visible + .segment-body { outline: 3px solid var(--md-focus); outline-offset: -3px; }
+fieldset:disabled .segment { cursor: not-allowed; }
+fieldset:disabled .segment-body { color: color-mix(in srgb, var(--md-on-surface) 38%, transparent); }
+fieldset:disabled .segment input:checked + .segment-body { background: color-mix(in srgb, var(--md-on-surface) 12%, transparent); }
+
+/* ---------- スイッチ（MD3 switch） ---------- */
+.switch-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 16px;
+  min-height: 48px; padding: 6px 0; cursor: pointer;
+}
+.switch-row + .switch-row { border-top: 1px solid var(--md-outline-variant); }
+.switch-text { display: flex; flex-direction: column; }
+.switch {
+  appearance: none; -webkit-appearance: none; flex: none; position: relative; margin: 0; cursor: pointer;
+  width: 52px; height: 32px; border-radius: var(--md-shape-full);
+  background: var(--md-surface-container-high); border: 2px solid var(--md-outline);
+  transition: background-color var(--md-motion), border-color var(--md-motion);
+}
+.switch::after {
+  content: ""; position: absolute; top: 50%; left: 6px; width: 16px; height: 16px; border-radius: 50%;
+  background: var(--md-outline); transform: translateY(-50%);
+  transition: left var(--md-motion), width var(--md-motion), height var(--md-motion), background-color var(--md-motion);
+}
+.switch:checked { background: var(--md-primary); border-color: var(--md-primary); }
+.switch:checked::after { left: 22px; width: 24px; height: 24px; background: var(--md-on-primary); }
+.switch:focus-visible { outline: 3px solid var(--md-focus); outline-offset: 2px; border-radius: var(--md-shape-full); }
+.switch:disabled { opacity: .38; cursor: not-allowed; }
+
+/* ---------- テキストフィールド（outlined） ---------- */
+.field-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.field { display: flex; flex-direction: column; gap: 4px; }
+.field input, .field select {
+  min-height: 44px; padding: 8px 12px; font: 400 0.9375rem/1.4 var(--font);
+  color: var(--md-on-surface); background: var(--md-surface-container-low);
+  border: 1px solid var(--md-outline); border-radius: var(--md-shape-xs);
+}
+.field input:hover, .field select:hover { border-color: var(--md-on-surface); }
+.field input:focus-visible, .field select:focus-visible { outline: 2px solid var(--md-primary); outline-offset: -1px; border-color: var(--md-primary); }
+
+/* ---------- 詳細設定（折りたたみ） ---------- */
+.details > summary {
+  display: flex; align-items: center; justify-content: space-between; min-height: 40px; cursor: pointer;
+  list-style: none; border-radius: var(--md-shape-s);
+}
+.details > summary::-webkit-details-marker { display: none; }
+.details > summary::after {
+  content: ""; width: 10px; height: 10px; margin-right: 6px;
+  border-right: 2px solid currentColor; border-bottom: 2px solid currentColor;
+  transform: rotate(45deg); transition: transform var(--md-motion);
+}
+.details[open] > summary::after { transform: rotate(-135deg); }
+.details:not([open]) { gap: 0; }
+
+/* ---------- 直近の撮影 ---------- */
+.thumb { display: grid; gap: 4px; }
+.thumb img { width: 100%; border-radius: var(--md-shape-s); border: 1px solid var(--md-outline-variant); }
+.log-heading { color: var(--md-on-surface-variant); }
+.log {
+  margin: 0; padding: 0 0 0 1.5em; max-height: 200px; overflow: auto;
+  font-size: 0.8125rem; line-height: 1.6; font-variant-numeric: tabular-nums;
+  border-radius: var(--md-shape-xs);
+}
+.log li { padding: 2px 0; }
+/* エラーは色だけに頼らず「エラー:」の文字も付ける（control.js） */
+.log li.err { color: var(--md-error); font-weight: 600; }
+.log li.info { color: var(--md-on-surface-variant); }
+
+/* ---------- 狭い幅・拡大表示 ---------- */
+@media (max-width: 380px) {
+  .actions, .field-grid { grid-template-columns: 1fr; }
+}
+
+/* ---------- 動きを減らす設定 ---------- */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition: none !important; animation: none !important; }
+}
+
+/* ---------- 強制カラー（Windows ハイコントラスト） ---------- */
+@media (forced-colors: active) {
+  .btn, .card, .segmented, .switch, .field input, .field select, .state-chip { border: 1px solid CanvasText; }
+  .btn:disabled { color: GrayText; border-color: GrayText; }
+  .segment input:checked + .segment-body { background: Highlight; color: HighlightText; }
+  .switch::after { background: CanvasText; }
+  .switch:checked { background: Highlight; }
+  .switch:checked::after { background: HighlightText; }
+  .progress-bar { background: Highlight; }
+  .status-card.warn, .status-card.flash { border-width: 3px; }
+}

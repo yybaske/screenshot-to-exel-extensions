@@ -1,0 +1,240 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Screenshot to Excel</title>
+  <link rel="stylesheet" href="control.css">
+</head>
+<body>
+  <!-- アイコン（Material Icons / Apache License 2.0）。装飾なので読み上げ対象外 -->
+  <svg xmlns="http://www.w3.org/2000/svg" class="icon-sprite" aria-hidden="true" focusable="false">
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></symbol>
+    <symbol id="i-pause" viewBox="0 0 24 24"><path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z"/></symbol>
+    <symbol id="i-stop" viewBox="0 0 24 24"><path d="M6 6h12v12H6z"/></symbol>
+    <symbol id="i-camera" viewBox="0 0 24 24"><path d="M12 15.2a3.2 3.2 0 1 0 0-6.4 3.2 3.2 0 0 0 0 6.4zM9 2 7.17 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2h-3.17L15 2H9zm3 15c-2.76 0-5-2.24-5-5s2.24-5 5-5 5 2.24 5 5-2.24 5-5 5z"/></symbol>
+    <symbol id="i-save" viewBox="0 0 24 24"><path d="M17 3H5c-1.11 0-2 .9-2 2v14c0 1.1.89 2 2 2h14c1.1 0 2-.9 2-2V7l-4-4zm-5 16c-1.66 0-3-1.34-3-3s1.34-3 3-3 3 1.34 3 3-1.34 3-3 3zm3-10H5V5h10v4z"/></symbol>
+    <symbol id="i-download" viewBox="0 0 24 24"><path d="M5 20h14v-2H5v2zM19 9h-4V3H9v6H5l7 7 7-7z"/></symbol>
+    <symbol id="i-folder" viewBox="0 0 24 24"><path d="M20 6h-8l-2-2H4c-1.1 0-1.99.9-1.99 2L2 18c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2zm0 12H4V8h16v10z"/></symbol>
+    <symbol id="i-new" viewBox="0 0 24 24"><path d="M14 2H6c-1.1 0-1.99.9-1.99 2L4 20c0 1.1.89 2 1.99 2H18c1.1 0 2-.9 2-2V8l-6-6zm2 14h-3v3h-2v-3H8v-2h3v-3h2v3h3v2zm-3-7V3.5L18.5 9H13z"/></symbol>
+    <symbol id="i-desktop" viewBox="0 0 24 24"><path d="M21 2H3c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h7v2H8v2h8v-2h-2v-2h7c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zm0 14H3V4h18v12z"/></symbol>
+    <symbol id="i-tab" viewBox="0 0 24 24"><path d="M21 3H3c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h18c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm0 16H3V5h10v4h8v10z"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="M9 16.17 4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"/></symbol>
+    <symbol id="i-keyboard" viewBox="0 0 24 24"><path d="M20 5H4c-1.1 0-1.99.9-1.99 2L2 17c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm-9 3h2v2h-2V8zm0 3h2v2h-2v-2zM8 8h2v2H8V8zm0 3h2v2H8v-2zm-1 2H5v-2h2v2zm0-3H5V8h2v2zm9 7H8v-2h8v2zm0-4h-2v-2h2v2zm0-3h-2V8h2v2zm3 3h-2v-2h2v2zm0-3h-2V8h2v2z"/></symbol>
+    <symbol id="i-file"viewBox="0 0 24 24"><path d="M14 2H6c-1.1 0-1.99.9-1.99 2L4 20c0 1.1.89 2 1.99 2H18c1.1 0 2-.9 2-2V8l-6-6zM6 20V4h7v5h5v11H6z"/></symbol>
+  </svg>
+
+  <header class="top-bar">
+    <h1 class="title-large">Screenshot to Excel</h1>
+    <span id="stateBadge" class="state-chip idle">停止中</span>
+  </header>
+
+  <main>
+    <!-- 撮影状況 -->
+    <section class="card status-card" aria-labelledby="statusHeading">
+      <h2 id="statusHeading" class="visually-hidden">撮影状況</h2>
+      <p id="countdownLabel" class="label-large status-label">「開始」を押すと、ここに次の撮影までの秒数を表示します</p>
+      <div id="countdown" class="display" role="timer" aria-live="off" aria-atomic="true">--</div>
+      <div id="progress" class="progress" role="progressbar" aria-label="次の撮影までの経過" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+        <div id="progressBar" class="progress-bar"></div>
+      </div>
+      <dl class="meta">
+        <div><dt>次回撮影</dt><dd id="nextAt">--:--:--</dd></div>
+        <div><dt>撮影済み</dt><dd><span id="shotCount">0</span> 枚</dd></div>
+      </dl>
+      <p id="triggerSummary" class="body-small supporting"></p>
+    </section>
+
+    <!-- 操作ボタン -->
+    <div class="actions" role="group" aria-label="撮影の操作">
+      <button id="btnStart" class="btn filled" type="button">
+        <svg class="icon" aria-hidden="true"><use href="#i-play"/></svg><span>開始</span>
+      </button>
+      <button id="btnPause" class="btn tonal" type="button" disabled>
+        <svg class="icon" aria-hidden="true"><use id="btnPauseIcon" href="#i-pause"/></svg><span id="btnPauseLabel">一時停止</span>
+      </button>
+      <button id="btnStop" class="btn outlined danger" type="button" disabled>
+        <svg class="icon" aria-hidden="true"><use href="#i-stop"/></svg><span>停止して保存</span>
+      </button>
+      <button id="btnShotNow" class="btn tonal" type="button" disabled>
+        <svg class="icon" aria-hidden="true"><use href="#i-camera"/></svg><span>今すぐ撮影</span>
+      </button>
+      <button id="btnSave" class="btn outlined" type="button" disabled>
+        <svg class="icon" aria-hidden="true"><use href="#i-save"/></svg><span>Excelへ保存</span>
+      </button>
+      <button id="btnDownload" class="btn text" type="button" disabled aria-describedby="downloadHint">
+        <svg class="icon" aria-hidden="true"><use href="#i-download"/></svg><span>別名でダウンロード</span>
+      </button>
+      <p id="downloadHint" class="visually-hidden">Excel ファイルに書き込めない場合に、同じ内容を別ファイルとしてダウンロードします</p>
+    </div>
+
+    <!-- ショートカット -->
+    <div class="shortcut-row">
+      <svg class="icon" aria-hidden="true"><use href="#i-keyboard"/></svg>
+      <dl class="shortcut-list body-small">
+        <div><dt><kbd id="toggleKey">Alt+Shift+R</kbd></dt><dd>開始／停止</dd></div>
+        <div><dt><kbd id="shortcutKey">Alt+Shift+S</kbd></dt><dd>今すぐ撮影</dd></div>
+      </dl>
+      <button id="btnShortcutSettings" class="btn text compact" type="button" aria-describedby="shortcutSettingsHint">
+        <span>キーを変更</span>
+      </button>
+      <p id="shortcutSettingsHint" class="visually-hidden">ブラウザのショートカット設定画面を新しいタブで開きます。範囲を「グローバル」にすると、ブラウザ以外のアプリを操作中でも撮影できます</p>
+    </div>
+
+    <!-- 貼り付け先 -->
+    <section class="card" aria-labelledby="fileHeading">
+      <h2 id="fileHeading" class="title-medium">貼り付け先の Excel</h2>
+      <p class="file-name">
+        <svg class="icon" aria-hidden="true"><use href="#i-file"/></svg>
+        <span id="fileName">未選択</span>
+      </p>
+      <div class="button-row">
+        <button id="btnPickExisting" class="btn outlined" type="button">
+          <svg class="icon" aria-hidden="true"><use href="#i-folder"/></svg><span>既存の .xlsx を選択</span>
+        </button>
+        <button id="btnPickNew" class="btn outlined" type="button">
+          <svg class="icon" aria-hidden="true"><use href="#i-new"/></svg><span>新規作成</span>
+        </button>
+      </div>
+      <p class="body-small supporting">既存ブックの場合、既存のシートはそのままで「SS_日時」シートを追加します。保存するときは、そのファイルを Excel で閉じておいてください。</p>
+    </section>
+
+    <!-- 撮影範囲 -->
+    <section class="card">
+      <fieldset id="captureMode" class="segmented-field" aria-describedby="modeHint">
+        <legend class="title-medium">撮影範囲</legend>
+        <div class="segmented">
+          <label class="segment">
+            <input type="radio" name="captureMode" value="screen" checked>
+            <span class="segment-body">
+              <svg class="icon check" aria-hidden="true"><use href="#i-check"/></svg>
+              <svg class="icon" aria-hidden="true"><use href="#i-desktop"/></svg>
+              <span>画面全体</span>
+            </span>
+          </label>
+          <label class="segment">
+            <input type="radio" name="captureMode" value="tab">
+            <span class="segment-body">
+              <svg class="icon check" aria-hidden="true"><use href="#i-check"/></svg>
+              <svg class="icon" aria-hidden="true"><use href="#i-tab"/></svg>
+              <span>表示中のタブ</span>
+            </span>
+          </label>
+        </div>
+      </fieldset>
+      <p id="modeHint" class="body-small supporting"></p>
+    </section>
+
+    <!-- 撮るタイミング -->
+    <section class="card">
+      <fieldset class="plain-field">
+        <legend class="title-medium">撮るタイミング</legend>
+        <label class="switch-row">
+          <span class="switch-text">
+            <span class="body-large">一定間隔で撮る</span>
+          </span>
+          <input id="timerOn" class="switch" type="checkbox" role="switch" checked>
+        </label>
+        <label class="switch-row">
+          <span class="switch-text">
+            <span class="body-large">画面が切り替わったら撮る</span>
+            <span class="body-small supporting">ページ移動・読み込み完了・タブの切替</span>
+          </span>
+          <input id="navOn" class="switch" type="checkbox" role="switch" checked>
+        </label>
+        <label class="switch-row">
+          <span class="switch-text">
+            <span class="body-large">クリックしたら撮る</span>
+            <span class="body-small supporting">ブラウザ内でクリックした直後の画面</span>
+          </span>
+          <input id="clickOn" class="switch" type="checkbox" role="switch" checked>
+        </label>
+      </fieldset>
+
+      <div class="field-grid">
+        <div class="field">
+          <label for="intervalSec" class="label-large">撮影間隔（秒）</label>
+          <input id="intervalSec" type="number" inputmode="numeric" min="1" max="3600" step="1" value="5" aria-describedby="intervalSecHint">
+          <span id="intervalSecHint" class="body-small supporting">1〜3600</span>
+        </div>
+        <div class="field">
+          <label for="eventDelayMs" class="label-large">操作後の待ち（ミリ秒）</label>
+          <input id="eventDelayMs" type="number" inputmode="numeric" min="0" max="10000" step="100" value="800" aria-describedby="eventDelayHint">
+          <span id="eventDelayHint" class="body-small supporting">結果が表示されるのを待ってから撮ります</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- 詳細設定 -->
+    <details class="card details">
+      <summary><span class="title-medium">詳細設定</span></summary>
+      <div class="field-grid">
+        <div class="field">
+          <label for="warnSec" class="label-large">予告表示（撮影の何秒前から）</label>
+          <input id="warnSec" type="number" inputmode="numeric" min="0" max="60" step="1" value="3" aria-describedby="warnSecHint">
+          <span id="warnSecHint" class="body-small supporting">0 で予告なし</span>
+        </div>
+        <div class="field">
+          <label for="format" class="label-large">画像形式</label>
+          <select id="format">
+            <option value="jpeg">JPEG（軽い）</option>
+            <option value="png">PNG（高画質）</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="quality" class="label-large">JPEG 画質</label>
+          <input id="quality" type="number" inputmode="numeric" min="10" max="100" step="5" value="80" aria-describedby="qualityHint">
+          <span id="qualityHint" class="body-small supporting">10〜100</span>
+        </div>
+        <div class="field">
+          <label for="imageWidth" class="label-large">Excel 上の画像幅（px）</label>
+          <input id="imageWidth" type="number" inputmode="numeric" min="120" max="1600" step="20" value="480" aria-describedby="imageWidthHint">
+          <span id="imageWidthHint" class="body-small supporting">120〜1600</span>
+        </div>
+        <div class="field">
+          <label for="autosaveEvery" class="label-large">自動保存（何枚ごと）</label>
+          <input id="autosaveEvery" type="number" inputmode="numeric" min="0" max="1000" step="1" value="10" aria-describedby="autosaveHint">
+          <span id="autosaveHint" class="body-small supporting">0 で自動保存しない</span>
+        </div>
+        <div class="field">
+          <label for="maxShots" class="label-large">最大撮影枚数</label>
+          <input id="maxShots" type="number" inputmode="numeric" min="1" max="5000" step="1" value="300" aria-describedby="maxShotsHint">
+          <span id="maxShotsHint" class="body-small supporting">達すると自動で停止・保存</span>
+        </div>
+      </div>
+      <label class="switch-row">
+        <span class="switch-text">
+          <span class="body-large">ページ右上に予告を表示</span>
+          <span class="body-small supporting">撮影の瞬間は自動で隠れるので写り込みません</span>
+        </span>
+        <input id="overlay" class="switch" type="checkbox" role="switch" checked>
+      </label>
+      <label class="switch-row">
+        <span class="switch-text">
+          <span class="body-large">音で知らせる</span>
+          <span class="body-small supporting">撮影の直前と撮影時に短い音を鳴らします</span>
+        </span>
+        <input id="beep" class="switch" type="checkbox" role="switch">
+      </label>
+    </details>
+
+    <!-- 直近の撮影 -->
+    <section class="card" aria-labelledby="recentHeading">
+      <h2 id="recentHeading" class="title-medium">直近の撮影</h2>
+      <figure class="thumb" id="thumbFigure" hidden>
+        <img id="thumb" alt="">
+        <figcaption id="thumbCaption" class="body-small supporting"></figcaption>
+      </figure>
+      <h3 class="label-large log-heading" id="logHeading">履歴</h3>
+      <ol id="log" class="log" aria-labelledby="logHeading" tabindex="0"></ol>
+    </section>
+  </main>
+
+  <!-- スクリーンリーダー向けの通知（画面には表示しない） -->
+  <div id="srStatus" class="visually-hidden" role="status" aria-live="polite" aria-atomic="true"></div>
+  <div id="srAlert" class="visually-hidden" role="alert" aria-atomic="true"></div>
+
+  <script type="module" src="control.js"></script>
+</body>
+</html>
