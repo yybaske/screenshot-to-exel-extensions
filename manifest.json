@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Screenshot to Excel（エビデンス自動撮影 → Excel貼り付け）",
   "short_name": "SS2Excel",
-  "version": "1.4.0",
+  "version": "1.4.2",
   "description": "画面全体またはブラウザのタブを、一定間隔・画面切替時・クリック時に自動で撮影し、指定した Excel (.xlsx) に貼り付けます。サイトへのアクセス権限は撮影中だけ使います。",
   "minimum_chrome_version": "116",
   "permissions": ["scripting", "storage", "desktopCapture"],
@@ -15,7 +15,7 @@
   },
   "commands": {
     "toggle-recording": {
-      "suggested_key": { "default": "Alt+Shift+R" },
+      "suggested_key": { "default": "Alt+Shift+E" },
       "description": "撮影の開始／停止（停止時は Excel に保存）"
     },
     "take-screenshot": {

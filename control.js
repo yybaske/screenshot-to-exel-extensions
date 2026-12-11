@@ -169,7 +169,44 @@ function showFile(note = '') {
   $('fileName').textContent = `${state.fileHandle.name}（${mode}）${note}`;
 }
 
+/** 選んだファイルが今の保存先と同じか */
+async function isSameFile(handle) {
+  if (!state.fileHandle || !handle) return false;
+  try { return await state.fileHandle.isSameEntry(handle); } catch { return false; }
+}
+
+/**
+ * 保存先を切り替えてよいか確かめる。未保存の撮影があれば破棄してよいか尋ねる。
+ * @returns {Promise<boolean>} false なら切り替えない
+ */
+async function confirmFileSwitch(handle) {
+  if (await isSameFile(handle)) return true;
+  if (state.shots.length > state.savedCount) {
+    const unsaved = state.shots.length - state.savedCount;
+    return confirm(`保存していない撮影が ${unsaved} 枚あります。保存先を切り替えると破棄されます。切り替えますか？`);
+  }
+  return true;
+}
+
+/** 撮影済みの枚数・サムネイルを 0 に戻す（保存先の切り替え時） */
+function resetShots() {
+  state.shots = [];
+  state.savedCount = 0;
+  state.sessionSheet = '';
+  state.baseBytes = null;
+  $('shotCount').textContent = '0';
+  $('thumbFigure').hidden = true;
+  $('thumb').removeAttribute('src');
+  $('thumb').alt = '';
+  $('thumbCaption').textContent = '';
+  if (state.thumbUrl) { URL.revokeObjectURL(state.thumbUrl); state.thumbUrl = null; }
+}
+
 async function setFile(handle, mode) {
+  if (!(await isSameFile(handle)) && state.shots.length) {
+    resetShots();
+    log('保存先を切り替えたため、撮影済みの枚数を 0 に戻しました。', 'info');
+  }
   state.fileHandle = handle;
   state.fileMode = mode;
   await idbSet('file', { handle, mode });
@@ -189,6 +226,7 @@ async function ensurePermission(interactive) {
 $('btnPickExisting').addEventListener('click', async () => {
   try {
     const [handle] = await window.showOpenFilePicker({ types: XLSX_TYPES, multiple: false });
+    if (!(await confirmFileSwitch(handle))) { log('保存先の切り替えを取りやめました。', 'info'); return; }
     await setFile(handle, 'existing');
     if (!(await ensurePermission(true))) { log('書き込み許可が得られませんでした。', 'err'); return; }
     const f = await handle.getFile();
@@ -202,6 +240,7 @@ $('btnPickExisting').addEventListener('click', async () => {
 $('btnPickNew').addEventListener('click', async () => {
   try {
     const handle = await window.showSaveFilePicker({ types: XLSX_TYPES, suggestedName: `evidence_${stamp()}.xlsx` });
+    if (!(await confirmFileSwitch(handle))) { log('保存先の切り替えを取りやめました。', 'info'); return; }
     await setFile(handle, 'new');
     if (!(await ensurePermission(true))) { log('書き込み許可が得られませんでした。', 'err'); return; }
     log(`新規作成: ${handle.name}（最初の保存時に作成されます）`, 'info');
@@ -591,15 +630,20 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
 
 // 開始／停止のショートカット（background.js がサイトの権限を先に取得してから中継する）
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+  if (msg?.type === 'ss2xl-status') {
+    sendResponse({ running: state.running, starting: state.starting });
+    return;
+  }
   if (msg?.type !== 'ss2xl-toggle') return;
   sendResponse({ ok: true });
+  if (msg.action === 'stop') { if (state.running) stop(); return; }
   handleToggleShortcut(msg.access);
 });
 
 /** @param {'granted'|'denied'|'error'} access background.js でのサイト権限の取得結果 */
 async function handleToggleShortcut(access) {
   if (state.starting) return;
-  if (state.running) { await stop(); return; }
+  if (state.running) return; // 停止は background.js から action: 'stop' で届く
   if (access === 'denied') {
     log('サイトへのアクセスが許可されなかったため、開始しませんでした。', 'err');
     return;

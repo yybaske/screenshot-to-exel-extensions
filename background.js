@@ -22,21 +22,49 @@ async function takeScreenshot() {
 }
 
 /**
- * 開始／停止のショートカット（既定 Alt+Shift+R）。
+ * 開始／停止のショートカット（既定 Alt+Shift+E）。
  * 「すべてのサイト」の許可ダイアログは、キー操作の直後にしか出せない。
  * そのため、他の処理を待つ前に、ここで最初に権限を求める（撮影中ならすでに持っているので何も出ない）。
+ * ただし停止は権限と無関係なので、許可の結果を待たずにすぐ行う。
  */
+const ACCESS_TIMEOUT_MS = 120_000;
+
 function toggleRecording() {
-  const accessPromise = chrome.permissions.request({ origins: ['<all_urls>'] })
-    .then((ok) => (ok ? 'granted' : 'denied'))
-    .catch(() => 'error'); // キー操作として扱われなかった等
+  let accessPromise;
+  try {
+    accessPromise = chrome.permissions.request({ origins: ['<all_urls>'] })
+      .then((ok) => (ok ? 'granted' : 'denied'))
+      .catch(() => 'error'); // キー操作として扱われなかった等
+  } catch {
+    accessPromise = Promise.resolve('error');
+  }
+  // 許可ダイアログが応答しないまま残っても、処理が止まらないようにする
+  const access = () => Promise.race([
+    accessPromise,
+    new Promise((resolve) => setTimeout(() => resolve('error'), ACCESS_TIMEOUT_MS)),
+  ]);
+
   (async () => {
-    const access = await accessPromise;
+    // 1) 操作ウィンドウが開いているか・撮影中かを確認
+    let status = null;
     try {
-      await chrome.runtime.sendMessage({ type: 'ss2xl-toggle', access });
+      status = await chrome.runtime.sendMessage({ type: 'ss2xl-status' });
     } catch {
-      // 操作ウィンドウが開いていない → 開いて、開始を依頼する
-      await chrome.storage.session.set({ pendingShortcutStart: { at: Date.now(), access } });
+      status = null; // 操作ウィンドウが開いていない
+    }
+
+    // 2) 撮影中なら、許可を待たずに停止
+    if (status?.running) {
+      await chrome.runtime.sendMessage({ type: 'ss2xl-toggle', action: 'stop' }).catch(() => {});
+      return;
+    }
+
+    // 3) 開始: 許可の結果を待ってから操作ウィンドウに依頼する
+    const result = await access();
+    if (status) {
+      await chrome.runtime.sendMessage({ type: 'ss2xl-toggle', action: 'start', access: result }).catch(() => {});
+    } else {
+      await chrome.storage.session.set({ pendingShortcutStart: { at: Date.now(), access: result } });
       await openControlWindow();
     }
   })();
